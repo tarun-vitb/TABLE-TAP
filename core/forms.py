@@ -12,9 +12,20 @@ class RestaurantForm(forms.ModelForm):
 class CategoryForm(forms.ModelForm):
     class Meta: model = Category; fields = ["name","sort_order"]
 class MenuItemForm(forms.ModelForm):
-    class Meta: model = MenuItem; fields = ["category","name","description","price","image","is_veg","is_available"]
+    class Meta:
+        model = MenuItem
+        fields = ["category", "name", "description", "price", "stock", "image", "is_veg"]
+        labels = {"stock": "Availability count", "is_veg": "Veg"}
     def __init__(self, *args, restaurant=None, **kwargs):
         super().__init__(*args, **kwargs)
         if restaurant: self.fields["category"].queryset = restaurant.categories.all()
 class TableForm(forms.ModelForm):
     class Meta: model = Table; fields = ["number"]
+    def __init__(self, *args, restaurant=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.restaurant = restaurant
+    def clean_number(self):
+        number = self.cleaned_data["number"].strip()
+        if self.restaurant and Table.objects.filter(restaurant=self.restaurant, number__iexact=number).exists():
+            raise forms.ValidationError(f"Table {number} already exists.")
+        return number

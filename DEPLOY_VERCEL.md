@@ -35,3 +35,15 @@ The live link is for teammates to VIEW the app. It is not a production
 database. The evaluation demo should still be run locally with runserver,
 where orders persist in db.sqlite3. For real use, use a hosted Postgres
 database and set DATABASE_URL (that change is not in this MVP).
+
+## Required / optional environment variables (security hardening)
+
+| Variable | Required | What it does |
+|---|---|---|
+| `DJANGO_SECRET_KEY` | **Yes** | Long random string. The app refuses to start on Vercel without it. Generate one: `python -c "import secrets; print(secrets.token_urlsafe(50))"` |
+| `DATABASE_URL` / `POSTGRES_URL` | Yes (for real data) | Shared Postgres (see POSTGRES_SETUP.md). |
+| `DJANGO_DEBUG` | No | Off on Vercel by default. Never set to `1` in production. |
+| `DJANGO_ALLOWED_HOSTS` | Only for a custom domain | Comma-separated, e.g. `tabletap.in,www.tabletap.in` (default: `.vercel.app`). |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | Only for a custom domain | e.g. `https://tabletap.in` (default: `https://*.vercel.app`). |
+| `DEMO_OWNER_PASSWORD` | No | Password for the auto-seeded `owner` demo account. If unset, that account cannot log in. |
+| `AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | For menu photos | Any S3-compatible bucket (AWS S3, Cloudflare R2, Supabase Storage). Add `AWS_S3_ENDPOINT_URL` for non-AWS providers and `AWS_S3_CUSTOM_DOMAIN` for the public URL. Without these, photo uploads on Vercel are rejected with a message. |

@@ -1,0 +1,68 @@
+{% extends "core/base.html" %}{% block title %}Your profile — TableTap{% endblock %}{% block content %}
+<div class="rd pf">
+  <header class="pf-head">
+    <span class="pf-avatar" aria-hidden="true">{{ user.username|first|upper }}</span>
+    <div>
+      <p class="rd-eyebrow">Your account</p>
+      <h1>{% if user.get_full_name %}{{ user.get_full_name }}{% else %}{{ user.username }}{% endif %}</h1>
+      <p class="rd-sub">Owner since {{ user.date_joined|date:"j M Y" }}</p>
+    </div>
+  </header>
+
+  <div class="pf-grid">
+    <section class="pf-card">
+      <h2>Account details</h2>
+      <dl class="pf-dl">
+        <dt>Username</dt><dd>{{ user.username }}</dd>
+        <dt>Email</dt><dd>{{ user.email|default:"—" }}</dd>
+        <dt>Member since</dt><dd>{{ user.date_joined|date:"j M Y" }}</dd>
+        <dt>Last login</dt><dd>{{ user.last_login|date:"j M Y, H:i"|default:"—" }}</dd>
+        <dt>Restaurants</dt><dd>{% for r in restaurants %}<a href="/dashboard/{{ r.slug }}/">{{ r.name }}</a>{% if not forloop.last %}, {% endif %}{% empty %}None yet — <a href="/dashboard/restaurant/new/">create one</a>{% endfor %}</dd>
+      </dl>
+    </section>
+
+    <section class="pf-card pf-plan">
+      <div class="pf-plan-top">
+        <div>
+          <h2>Current plan</h2>
+          <p class="pf-plan-name">{{ sub.plan }} <span class="rd-badge rd-badge--{% if status == 'active' %}ready{% elif status == 'trial' %}accepted{% else %}cancelled{% endif %}">{% if status == "trial" %}Free trial{% elif status == "active" %}Active{% elif status == "past_due" %}Payment due{% else %}Cancelled{% endif %}</span></p>
+          <p class="rd-sub">{{ plan.summary }}</p>
+        </div>
+        <div class="pf-price"><strong>₹{{ sub.price|floatformat:0 }}</strong><span>/{% if sub.billing_cycle == "annual" %}year{% else %}month{% endif %}</span><small>+ 18% GST (₹{{ sub.price_gst }})</small></div>
+      </div>
+      <ul class="pf-features">{% for f in plan.features %}<li>{{ f }}</li>{% endfor %}</ul>
+      <dl class="pf-dl">
+        <dt>Billing cycle</dt><dd>{{ sub.get_billing_cycle_display }}</dd>
+        <dt>Started</dt><dd>{{ sub.started_at|date:"j M Y" }}</dd>
+        <dt>{% if status == "trial" %}Trial ends{% else %}Valid until{% endif %}</dt>
+        <dd>{% if sub.valid_until %}{{ sub.valid_until|date:"j M Y" }}{% if sub.days_left is not None and status != "past_due" %} <span class="rd-muted">· {{ sub.days_left }} day{{ sub.days_left|pluralize }} left</span>{% endif %}{% else %}—{% endif %}</dd>
+        <dt>{% if status == "past_due" %}Payment due since{% else %}Next billing date{% endif %}</dt>
+        <dd>{% if sub.next_billing_date %}<b>{{ sub.next_billing_date|date:"j M Y" }}</b> · ₹{{ sub.price_total }} incl. GST{% else %}—{% endif %}</dd>
+      </dl>
+      {% if status == "trial" %}<p class="pf-note">You're on the {{ trial_days }}-day free trial. Your first bill of ₹{{ sub.price_total }} is due on {{ sub.next_billing_date|date:"j M Y" }}.</p>
+      {% elif status == "past_due" %}<p class="pf-note pf-note--warn">Your {% if sub.status == "trial" %}free trial ended{% else %}plan expired{% endif %} on {{ sub.valid_until|date:"j M Y" }}. Contact <a href="/help/">support</a> to renew.</p>{% endif %}
+      <div class="pf-actions"><a class="tt-btn tt-btn--small tt-btn--outline" href="/pricing/">Compare plans</a><a class="tt-btn tt-btn--small tt-btn--outline" href="/help/">Change plan or billing — contact support</a></div>
+    </section>
+  </div>
+
+  <section class="pf-card">
+    <h2>Billing history</h2>
+    {% if invoices %}
+    <div class="rd-table" role="table" aria-label="Billing history">
+      <div class="rd-row rd-row--head pf-inv" role="row"><span>Invoice</span><span>Period</span><span class="rd-num">Amount</span><span>Status</span><span>Paid on</span></div>
+      {% for inv in invoices %}
+      <div class="rd-row pf-inv" role="row">
+        <span class="rd-id">{{ inv.number }}</span>
+        <span>{{ inv.period_start|date:"j M Y" }} – {{ inv.period_end|date:"j M Y" }}</span>
+        <span class="rd-num">₹{{ inv.total }}</span>
+        <span><span class="rd-badge rd-badge--{% if inv.status == 'paid' %}paid{% elif inv.status == 'due' %}unpaid{% else %}cancelled{% endif %}">{{ inv.get_status_display }}</span></span>
+        <span>{% if inv.paid_at %}{{ inv.paid_at|date:"j M Y" }}{% if inv.method %} · {{ inv.method }}{% endif %}{% else %}—{% endif %}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="rd-empty">No invoices yet{% if status == "trial" %} — you're on the free trial{% endif %}. Invoices appear here once you're billed.</div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

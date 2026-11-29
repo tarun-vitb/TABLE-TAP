@@ -1,8 +1,62 @@
-{% extends "core/base.html" %}{% block content %}
-<h2>{{ r.name }} — today</h2>
-<p>Orders today: <b>{{ count }}</b> · Paid sales today: <b>₹{{ sales }}</b> · Plan: {{ r.plan }}</p>
-<p><a class="btn btn-sm btn-primary" href="/dashboard/{{ r.slug }}/menu/">Menu</a> <a class="btn btn-sm btn-primary" href="/dashboard/{{ r.slug }}/tables/">Tables & QR</a> <a class="btn btn-sm btn-primary" href="/dashboard/{{ r.slug }}/kds/">Kitchen display</a> <a class="btn btn-sm btn-success" href="/r/{{ r.slug }}/">Customer menu</a></p>
-<h3>Today's orders</h3>
-{% for o in orders %}<div class="card"><div class="card-body">Order #{{ o.id }} · Table {% if o.table %}{{ o.table.number }}{% else %}—{% endif %} · {{ o.status }} · ₹{{ o.total }} · {% if o.is_paid %}Paid ({{ o.payment_mode }}){% else %}Unpaid{% endif %} — <a href="/dashboard/{{ r.slug }}/orders/{{ o.id }}/">Open bill →</a></div></div>
-{% empty %}<p>No orders today yet.</p>{% endfor %}
+{% extends "core/base.html" %}{% block title %}{{ r.name }} — Dashboard{% endblock %}{% block content %}
+<div class="rd">
+  <a class="rd-back" href="/dashboard/">← All restaurants</a>
+  <header class="rd-head">
+    <div>
+      <p class="rd-eyebrow">Today · {{ today|date:"D, j M Y" }}</p>
+      <h1>{{ r.name }}</h1>
+      <p class="rd-sub">{% if r.address %}{{ r.address }} · {% endif %}{{ r.city }}</p>
+    </div>
+    <span class="rd-plan">Plan · {{ r.plan }}</span>
+  </header>
+
+  <section class="rd-stats" aria-label="Today at a glance">
+    <div class="rd-stat"><span class="rd-stat-label">Orders today</span><strong>{{ count }}</strong></div>
+    <div class="rd-stat"><span class="rd-stat-label">Open orders</span><strong>{{ open_count }}</strong></div>
+    <div class="rd-stat"><span class="rd-stat-label">Paid sales today</span><strong>₹{{ sales|floatformat:2 }}</strong></div>
+  </section>
+
+  <nav class="rd-actions" aria-label="Manage restaurant">
+    <a class="rd-action" href="/dashboard/{{ r.slug }}/menu/">
+      <span class="rd-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5V5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19.5A2 2 0 0 0 6 21.5h13"/><path d="M9 7h6M9 11h6"/></svg></span>
+      <span class="rd-action-text"><b>Menu</b><small>Items, prices &amp; photos</small></span>
+    </a>
+    <a class="rd-action" href="/dashboard/{{ r.slug }}/tables/">
+      <span class="rd-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3z"/></svg></span>
+      <span class="rd-action-text"><b>Tables &amp; QR</b><small>Print a QR for each table</small></span>
+    </a>
+    <a class="rd-action" href="/dashboard/{{ r.slug }}/kds/">
+      <span class="rd-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M6 9h6M6 12h9"/></svg></span>
+      <span class="rd-action-text"><b>Kitchen display</b><small>Live orders for the kitchen</small></span>
+    </a>
+    <a class="rd-action rd-action--accent" href="/dashboard/{{ r.slug }}/preview/">
+      <span class="rd-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg></span>
+      <span class="rd-action-text"><b>Customer menu</b><small>See what guests see</small></span>
+    </a>
+  </nav>
+
+  <section class="rd-orders">
+    <h2>Today's orders</h2>
+    {% if orders %}
+    <div class="rd-table" role="table" aria-label="Today's orders">
+      <div class="rd-row rd-row--head" role="row">
+        <span role="columnheader">Order</span><span role="columnheader">Table</span><span role="columnheader">Status</span>
+        <span role="columnheader" class="rd-num">Total</span><span role="columnheader">Payment</span><span role="columnheader"></span>
+      </div>
+      {% for o in orders %}
+      <div class="rd-row" role="row">
+        <span role="cell" class="rd-id">#{{ o.id }} <small>{{ o.created_at|time:"H:i" }}</small></span>
+        <span role="cell">{% if o.table %}Table {{ o.table.number }}{% else %}—{% endif %}</span>
+        <span role="cell"><span class="rd-badge rd-badge--{{ o.status }}">{{ o.get_status_display }}</span></span>
+        <span role="cell" class="rd-num">₹{{ o.total }}</span>
+        <span role="cell">{% if o.is_paid and o.status == "cancelled" %}<span class="rd-badge rd-badge--cancelled">Refund due · {{ o.payment_detail|default:o.get_payment_mode_display }}</span>{% elif o.is_paid %}<span class="rd-badge rd-badge--paid">Paid · {{ o.payment_detail|default:o.get_payment_mode_display }}</span>{% elif o.status == "cancelled" %}<span class="rd-muted">—</span>{% else %}<span class="rd-badge rd-badge--unpaid">Unpaid{% if o.payment_detail %} · {{ o.payment_detail }}{% elif o.payment_mode %} · {{ o.get_payment_mode_display }}{% endif %}</span>{% endif %}</span>
+        <span role="cell" class="rd-open"><a class="tt-btn tt-btn--small tt-btn--outline" href="/dashboard/{{ r.slug }}/orders/{{ o.id }}/">Open bill →</a></span>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="rd-empty">No orders yet today. They'll appear here as soon as a customer orders from a table QR.</div>
+    {% endif %}
+  </section>
+</div>
 {% endblock %}

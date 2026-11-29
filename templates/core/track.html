@@ -1,28 +1,73 @@
 {% extends "core/base.html" %}{% block title %}Order #{{ order.id }} — {{ r.name }}{% endblock %}
-{% block extra_head %}{% if order.status != "served" and order.status != "billed" and order.status != "cancelled" %}<meta http-equiv="refresh" content="30">{% endif %}{% endblock %}
+{% block extra_head %}{% if order.status != "served" and order.status != "billed" and order.status != "cancelled" %}<noscript><meta http-equiv="refresh" content="30"></noscript>{% endif %}{% endblock %}
 {% block content %}
 <div class="tt-page tt-page--no-bar">
-  <h1 class="tt-cart-title">Order #{{ order.id }}</h1>
-  <p class="text-muted">{{ r.name }}{% if order.table %} · Table {{ order.table.number }}{% endif %}</p>
-  {% if order.status == "billed" %}<p class="tt-banner">Billed{% if order.is_paid %} · Paid{% endif %}{% if order.payment_mode %} · {{ order.payment_mode|title }}{% endif %}</p>
+  {# Pinned under the site header so Refresh is always one tap away. #}
+  <div class="tt-trackbar">
+    <div>
+      <h1 class="tt-cart-title">Order #{{ order.id }}</h1>
+      <p class="text-muted">{{ r.name }}{% if order.table %} · Table {{ order.table.number }}{% endif %} · <span data-track-updated>Updated {% now "H:i:s" %}</span></p>
+    </div>
+    <button type="button" class="tt-btn tt-btn--small tt-btn--outline tt-refresh" data-track-refresh aria-label="Refresh order status">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+      <span>Refresh</span>
+    </button>
+  </div>
+  <div data-tt-region="track-body">
+  {% if order.status == "billed" %}<p class="tt-banner tt-banner--done">✓ Served &amp; billed{% if order.is_paid %} · Paid{% endif %}{% if order.payment_detail %} · {{ order.payment_detail }}{% elif order.payment_mode %} · {{ order.get_payment_mode_display }}{% endif %}</p>
+  {% elif order.status == "served" %}<p class="tt-banner tt-banner--done">✓ Served · Enjoy your meal!</p>
   {% elif order.status == "cancelled" %}<p class="tt-banner tt-banner--cancelled">This order was cancelled.</p>
-  {% else %}<p class="tt-banner">Status: {{ order.status|title }} · This page refreshes every 30 seconds.</p>{% endif %}
+  {% else %}<p class="tt-banner">Status: {{ order.get_status_display }} · Updates automatically every 20 seconds.</p>{% endif %}
+  {% if order.is_paid and order.status != "billed" and order.status != "cancelled" %}<p class="tt-paid-line">✓ Paid · {{ order.payment_detail|default:order.get_payment_mode_display }}</p>{% endif %}
+  {% if order.payment_mode and not order.is_paid and order.status != "cancelled" %}
+  {% if pay_link %}
+  <div class="tt-paynow">
+    <img src="/r/{{ r.slug }}/track/{{ order.id }}/upi-qr.svg" alt="UPI QR code to pay ₹{{ order.total }} to {{ r.upi_id }}" width="150" height="150">
+    <div class="tt-paynow-text">
+      <b>Pay ₹{{ order.total }} by UPI</b>
+      <small>{{ order.payment_detail }} · to {{ r.upi_id }} · reference "TableTap order #{{ order.id }}"</small>
+      <a class="tt-btn tt-btn--small" href="{{ pay_link.1 }}">Pay in {{ pay_link.0 }}</a>
+      <small>Or scan the QR with any UPI app. The restaurant marks the bill paid once they see your payment.</small>
+    </div>
+  </div>
+  {% else %}<p class="text-muted">Paying by <strong>{{ order.payment_detail|default:order.get_payment_mode_display }}</strong>{% if order.payment_mode == "card" %} — staff will bring the card machine to your table{% else %} at your table{% endif %}.</p>{% endif %}
+  {% endif %}
 
   <ol class="tt-timeline">
     <li class="{% if order.status != 'placed' %}is-done{% else %}is-current{% endif %}"><span class="tt-dot">{% if order.status != 'placed' %}✓{% endif %}</span><div><strong>Placed</strong><br><small class="text-muted">Your order reached the kitchen.</small></div></li>
     <li class="{% if order.status == 'accepted' %}is-current{% elif order.status in 'preparing,ready,served,billed' %}is-done{% endif %}"><span class="tt-dot">{% if order.status in 'preparing,ready,served,billed' %}✓{% endif %}</span><div><strong>Accepted</strong><br><small class="text-muted">The kitchen confirmed your order.</small></div></li>
     <li class="{% if order.status == 'preparing' %}is-current{% elif order.status in 'ready,served,billed' %}is-done{% endif %}"><span class="tt-dot">{% if order.status in 'ready,served,billed' %}✓{% endif %}</span><div><strong>Preparing</strong><br><small class="text-muted">Your food is being cooked.</small></div></li>
     <li class="{% if order.status == 'ready' %}is-current{% elif order.status in 'served,billed' %}is-done{% endif %}"><span class="tt-dot">{% if order.status in 'served,billed' %}✓{% endif %}</span><div><strong>Ready</strong><br><small class="text-muted">Ready to be served at your table.</small></div></li>
-    <li class="{% if order.status == 'served' %}is-current{% elif order.status == 'billed' %}is-done{% endif %}"><span class="tt-dot">{% if order.status == 'billed' %}✓{% endif %}</span><div><strong>Served</strong><br><small class="text-muted">Enjoy your meal.</small></div></li>
+    <li class="{% if order.status == 'served' or order.status == 'billed' %}is-done{% endif %}"><span class="tt-dot">{% if order.status == 'served' or order.status == 'billed' %}✓{% endif %}</span><div><strong>Served</strong><br><small class="text-muted">Enjoy your meal.</small></div></li>
   </ol>
 
-  {% for i in order.items.all %}<div class="tt-cartline"><div class="tt-item-info"><h3 class="tt-item-name">{{ i.quantity }} × {{ i.menu_item.name }}</h3></div><div class="tt-line-total">₹{{ i.line_total }}</div></div>{% endfor %}
+  {% for i in order.items.all %}<div class="tt-cartline"><div class="tt-item-info"><h3 class="tt-item-name">{{ i.quantity }} × {{ i.name }}</h3></div><div class="tt-line-total">₹{{ i.line_total }}</div></div>{% endfor %}
   {% if order.note %}<p>Kitchen note: <em>{{ order.note }}</em></p>{% endif %}
   <div class="tt-summary">
     <div class="tt-summary-row"><span>Subtotal</span><span>₹{{ order.subtotal }}</span></div>
     <div class="tt-summary-row"><span>GST (5%)</span><span>₹{{ order.gst }}</span></div>
     <div class="tt-summary-row tt-summary-row--total"><span>Total</span><span>₹{{ order.total }}</span></div>
   </div>
-  <p><a class="tt-back" href="/r/{{ r.slug }}/{% if order.table %}?table={{ order.table.code }}{% endif %}">Order more →</a> · <a href="">Refresh status</a></p>
+  <p><a class="tt-back" href="/r/{{ r.slug }}/{% if order.table %}?table={{ order.table.code }}{% endif %}">Order more →</a></p>
+  </div>
 </div>
+<script>
+(function () {
+  var btn = document.querySelector("[data-track-refresh]");
+  var stamp = document.querySelector("[data-track-updated]");
+  var live = {% if order.status != "served" and order.status != "billed" and order.status != "cancelled" %}true{% else %}false{% endif %};
+  function refresh() {
+    if (!window.ttSwapRegions) { location.reload(); return; }
+    btn.disabled = true; btn.classList.add("is-spinning");
+    fetch(location.href, { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (html) {
+      var doc = new DOMParser().parseFromString(html, "text/html");
+      window.ttSwapRegions(doc);
+      var fresh = doc.querySelector("[data-track-updated]");
+      if (fresh && stamp) stamp.textContent = fresh.textContent;
+    }).finally(function () { btn.disabled = false; btn.classList.remove("is-spinning"); });
+  }
+  if (btn) btn.addEventListener("click", refresh);
+  if (live) setInterval(function () { if (!document.hidden) refresh(); }, 20000);
+})();
+</script>
 {% endblock %}

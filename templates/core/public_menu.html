@@ -5,13 +5,14 @@
     <p>{{ r.address }}{% if r.address %} · {% endif %}{{ r.city }}</p>
     <div class="tt-chips-row">
       <span class="tt-chip">Dine-in</span>
-      {% if table %}<span class="tt-chip tt-chip--table">Table {{ table.number }}</span>{% else %}<span class="tt-chip tt-chip--warn">No table selected</span>{% endif %}
+      {% if table %}<span class="tt-chip tt-chip--table">Table {{ table.number }}</span>{% elif not preview %}<span class="tt-chip tt-chip--warn">No table selected</span>{% endif %}
     </div>
-    {% if not table %}<p class="tt-note">Scan the QR on your table to link this order to a table. You can still order without one.</p>{% endif %}
+    {% if preview %}<div class="tt-preview-banner" role="note"><strong>Preview</strong> — this is exactly what customers see. Ordering is turned off here. <a href="/dashboard/{{ r.slug }}/">Back to dashboard</a></div>
+    {% elif not table %}<p class="tt-note">Scan the QR on your table to link this order to a table. You can still order without one.</p>{% endif %}
   </div>
 
   <div class="tt-sticky">
-    <form method="get" action="/r/{{ r.slug }}/">
+    <form method="get" action="{{ menu_base }}">
       {% if table_code %}<input type="hidden" name="table" value="{{ table_code }}">{% endif %}
       <div class="tt-search-row">
         <input type="search" name="q" value="{{ q }}" placeholder="Search for dishes" aria-label="Search for dishes">
@@ -42,22 +43,24 @@
           {% if item.image %}<img src="{{ item.image.url }}" alt="{{ item.name }}" loading="lazy">
           {% else %}<span class="tt-item-ph" aria-hidden="true">{{ item.name|first }}</span>{% endif %}
         </div>
-        <div class="tt-item-action">
-        {% if item.cart_qty %}
-        <form method="post" action="/r/{{ r.slug }}/?{% if table_code %}table={{ table_code }}&{% endif %}{% if q %}q={{ q }}&{% endif %}{% if veg_only %}veg=1&{% endif %}">{% csrf_token %}
+        <div class="tt-item-action" data-tt-region="act-{{ item.id }}">
+        {% if preview %}{% if item.stock <= 5 %}<span class="tt-item-qty-note tt-low">Only {{ item.stock }} left</span>{% endif %}
+        {% elif item.cart_qty %}
+        <form method="post" action="/r/{{ r.slug }}/{{ menu_qs }}" data-tt-inline>{% csrf_token %}
           <input type="hidden" name="item_id" value="{{ item.id }}">
           <span class="tt-stepper">
             <button type="submit" name="action" value="remove" aria-label="Remove one {{ item.name }}">−</button>
             <strong>{{ item.cart_qty }}</strong>
-            <button type="submit" name="action" value="add" aria-label="Add one {{ item.name }}">+</button>
+            <button type="submit" name="action" value="add" aria-label="Add one {{ item.name }}"{% if item.cart_qty >= item.stock %} disabled{% endif %}>+</button>
           </span>
         </form>
-        <span class="tt-item-qty-note">{{ item.cart_qty }} in your order</span>
+        <span class="tt-item-qty-note">{% if item.cart_qty >= item.stock %}All {{ item.stock }} left are in your order{% else %}{{ item.cart_qty }} in your order{% endif %}</span>
         {% else %}
-        <form method="post" action="/r/{{ r.slug }}/?{% if table_code %}table={{ table_code }}&{% endif %}{% if q %}q={{ q }}&{% endif %}{% if veg_only %}veg=1&{% endif %}">{% csrf_token %}
+        <form method="post" action="/r/{{ r.slug }}/{{ menu_qs }}" data-tt-inline>{% csrf_token %}
           <input type="hidden" name="item_id" value="{{ item.id }}">
           <button class="tt-add" type="submit" name="action" value="add">Add +</button>
         </form>
+        {% if item.stock <= 5 %}<span class="tt-item-qty-note tt-low">Only {{ item.stock }} left</span>{% endif %}
         {% endif %}
         </div>
       </div>
@@ -67,17 +70,17 @@
   {% empty %}
   <div class="tt-empty">
     <p>No items match{% if q %} “{{ q }}”{% endif %}{% if veg_only %} in Veg only{% endif %}.</p>
-    <p><a href="/r/{{ r.slug }}/{% if table_code %}?table={{ table_code }}{% endif %}">Clear filters →</a></p>
+    <p><a href="{{ menu_base }}{{ table_qs }}">Clear filters →</a></p>
   </div>
   {% endfor %}
 </div>
 
-{% if cart_count %}
-<div class="tt-cartbar">
+<div data-tt-region="cartbar">{% if cart_count %}
+<div class="tt-cartbar{% if added_name and cart_count == 1 %} tt-cartbar--pop{% endif %}">
   <div class="tt-cartbar-inner">
     <div class="tt-cartbar-meta">{{ cart_count }} item{% if cart_count != 1 %}s{% endif %} · ₹{{ cart_total }}<small>Tap to review your order</small></div>
-    <a class="tt-cartbar-action" href="/r/{{ r.slug }}/cart/{% if table_code %}?table={{ table_code }}{% endif %}">View cart →</a>
+    <a class="tt-cartbar-action" href="/r/{{ r.slug }}/cart/{{ table_qs }}">View cart →</a>
   </div>
 </div>
-{% endif %}
+{% endif %}</div>
 {% endblock %}

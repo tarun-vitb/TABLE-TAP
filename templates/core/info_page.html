@@ -1,0 +1,13 @@
+{% extends "core/base.html" %}{% block title %}{{ title }} — TableTap{% endblock %}{% block content %}
+{% include partial %}
+{% if page == "pricing" %}{% include "core/partials/faq.html" %}{% endif %}
+<section class="lp-fullbleed lp-cta">
+  {% if user.is_authenticated %}
+  <h2>Back to running your restaurant?</h2>
+  <div class="lp-cta-row" style="justify-content:center"><a class="tt-btn" href="/">Go to your dashboard</a><a class="tt-btn tt-btn--outline" href="/profile/">Your plan &amp; billing</a></div>
+  {% else %}
+  <h2>Put your menu on every table.</h2>
+  <div class="lp-cta-row" style="justify-content:center"><a class="tt-btn" href="/signup/">Start free — 14-day trial</a><a class="tt-btn tt-btn--outline" href="/login/">Log in</a></div>
+  {% endif %}
+</section>
+{% endblock %}

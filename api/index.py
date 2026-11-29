@@ -18,25 +18,35 @@ import django
 
 django.setup()
 
-if os.environ.get("VERCEL"):
+import logging
+
+log = logging.getLogger("tabletap.startup")
+
+
+def _seed_demo():
+    from django.contrib.auth.models import User
+    from django.db import IntegrityError, transaction
+    from core.models import Restaurant, Category, MenuItem, Table
+
+    if Restaurant.objects.exists():
+        return
     try:
-        from django.core.management import call_command
-
-        call_command("migrate", run_syncdb=True, verbosity=0)
-        from django.contrib.auth.models import User
-        from core.models import Restaurant, Category, MenuItem, Table
-
-        if Restaurant.objects.count() == 0:
-            user, _ = User.objects.get_or_create(username="owner", defaults={"email": "owner@example.com"})
-            user.set_password("owner123")
-            user.is_staff = True
-            user.save()
-            r = Restaurant.objects.create(owner=user, name="Sri Sai Cafe", city="Bhimavaram",
+        # One transaction + the unique slug: if two cold starts race, the
+        # second insert fails with IntegrityError and rolls back cleanly
+        # instead of creating "sri-sai-cafe-2".
+        with transaction.atomic():
+            user, created = User.objects.get_or_create(username="owner", defaults={"email": "owner@example.com"})
+            if created:
+                # Never ship a well-known password to a public deployment.
+                # Set DEMO_OWNER_PASSWORD in Vercel to be able to log in.
+                pw = os.environ.get("DEMO_OWNER_PASSWORD")
+                user.set_password(pw) if pw else user.set_unusable_password()
+                user.save()
+            r = Restaurant.objects.create(owner=user, name="Sri Sai Cafe", slug="sri-sai-cafe", city="Bhimavaram",
                                           address="Near College Road, Bhimavaram",
                                           upi_id="srisaicafe@upi", plan="Growth")
-            cats = {}
-            for name in ["Starters", "Main Course", "Breads & Rice", "Beverages"]:
-                cats[name] = Category.objects.create(restaurant=r, name=name)
+            cats = {name: Category.objects.create(restaurant=r, name=name, sort_order=i)
+                    for i, name in enumerate(["Starters", "Main Course", "Breads & Rice", "Beverages"])}
             menu = [("Starters", "Veg Manchuria", 120, True), ("Starters", "Chicken 65", 180, False),
                     ("Main Course", "Paneer Butter Masala", 190, True), ("Main Course", "Chicken Biryani", 220, False),
                     ("Main Course", "Veg Fried Rice", 140, True), ("Breads & Rice", "Butter Naan", 40, True),
@@ -47,9 +57,24 @@ if os.environ.get("VERCEL"):
                                         price=price, is_veg=veg, description="Freshly prepared.")
             for n in ["1", "2", "3", "4"]:
                 Table.objects.create(restaurant=r, number=n)
+    except IntegrityError:
+        log.info("Demo seed skipped: another instance seeded first.")
+
+
+if os.environ.get("VERCEL"):
+    from django.core.management import call_command
+
+    try:
+        call_command("migrate", verbosity=0)
     except Exception:
-        # Never crash the whole deployment because demo seeding failed.
-        pass
+        # Log loudly (visible in Vercel function logs) but keep serving: the
+        # error page is more useful than a dead function.
+        log.exception("Startup migrate FAILED - check DATABASE_URL / POSTGRES_URL")
+    else:
+        try:
+            _seed_demo()
+        except Exception:
+            log.exception("Demo seeding failed")
 
 from qrtap.wsgi import application
 

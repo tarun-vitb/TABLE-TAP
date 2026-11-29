@@ -1,7 +1,9 @@
-{% extends "core/base.html" %}{% block title %}Your order — {{ r.name }}{% endblock %}{% block content %}
+{% extends "core/base.html" %}{% load static %}{% block title %}Your order — {{ r.name }}{% endblock %}{% block content %}
 <div class="tt-page tt-page--no-bar">
   <h1 class="tt-cart-title">Your order</h1>
   <p class="text-muted">{{ r.name }}{% if table %} · Table {{ table.number }}{% endif %}</p>
+  {# Regions marked data-tt-region are swapped in place by customer.js after +/−/Remove, so the page never reloads or jumps. #}
+  <div data-tt-region="cart-lines">
   {% if items %}
     {% for item, qty, total in items %}
     <div class="tt-cartline">
@@ -10,15 +12,15 @@
         <div class="tt-vegline"><span class="tt-vegdot{% if not item.is_veg %} tt-vegdot--nonveg{% endif %}" aria-hidden="true"></span>{% if item.is_veg %}Veg{% else %}Non-veg{% endif %}</div>
         <h3 class="tt-item-name">{{ item.name }}</h3>
         <p class="tt-line-total">₹{{ total }}</p>
-        <form method="post" class="mt-2">{% csrf_token %}<button class="tt-remove" type="submit" name="remove_item" value="{{ item.id }}">Remove item</button></form>
+        <form method="post" class="mt-2" data-tt-inline>{% csrf_token %}<button class="tt-remove" type="submit" name="remove_item" value="{{ item.id }}">Remove item</button></form>
       </div>
       <div class="tt-item-action">
-        <form method="post">{% csrf_token %}
+        <form method="post" data-tt-inline>{% csrf_token %}
           <input type="hidden" name="item_id" value="{{ item.id }}">
           <span class="tt-stepper">
             <button type="submit" name="action" value="remove" aria-label="Remove one {{ item.name }}">−</button>
             <strong>{{ qty }}</strong>
-            <button type="submit" name="action" value="add" aria-label="Add one {{ item.name }}">+</button>
+            <button type="submit" name="action" value="add" aria-label="Add one {{ item.name }}"{% if qty >= item.stock %} disabled{% endif %}>+</button>
           </span>
         </form>
       </div>
@@ -29,14 +31,85 @@
       <div class="tt-summary-row"><span>GST (5%)</span><span>₹{{ gst }}</span></div>
       <div class="tt-summary-row tt-summary-row--total"><span>Total</span><span>₹{{ total }}</span></div>
     </div>
-    <form method="post">{% csrf_token %}
-      <label class="tt-note-label" for="tt-note">Note for kitchen (optional)</label>
-      <input id="tt-note" type="text" name="note" placeholder="e.g. less spicy" maxlength="300">
-      <button class="tt-place" type="submit">Place order · ₹{{ total }}</button>
-    </form>
   {% else %}
     <div class="tt-empty"><p>Your cart is empty.</p></div>
   {% endif %}
-  <a class="tt-back" href="/r/{{ r.slug }}/{% if table_code %}?table={{ table_code }}{% endif %}">← Back to menu</a>
+  </div>
+
+  {# data-tt-preserve: kept as-is while the cart still has items, so a chosen payment method and typed note survive +/− clicks. #}
+  <div data-tt-region="checkout" data-tt-preserve>
+  {% if items %}
+    <form method="post" class="tt-checkout" data-tt-replace>{% csrf_token %}
+      <fieldset class="tt-pay">
+        <legend class="tt-note-label">How will you pay?</legend>
+        <p class="tt-pay-help">Your money goes straight to {{ r.name }}. TableTap never holds it.</p>
+        <div class="tt-pay-options">
+          <label class="tt-pay-option{% if not r.upi_id %} is-disabled{% endif %}">
+            <input type="radio" name="payment_mode" value="upi" required{% if not r.upi_id %} disabled{% endif %}>
+            <span class="tt-pay-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 7l4 5-4 5"/></svg></span>
+            <span class="tt-pay-text"><b>UPI</b><small>{% if r.upi_id %}App or QR code{% else %}Not set up here{% endif %}</small></span>
+          </label>
+          <label class="tt-pay-option">
+            <input type="radio" name="payment_mode" value="card" required>
+            <span class="tt-pay-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/></svg></span>
+            <span class="tt-pay-text"><b>Card</b><small>Credit or debit</small></span>
+          </label>
+          <label class="tt-pay-option">
+            <input type="radio" name="payment_mode" value="cash" required>
+            <span class="tt-pay-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg></span>
+            <span class="tt-pay-text"><b>Cash</b><small>Pay at the table</small></span>
+          </label>
+        </div>
+
+        {% if r.upi_id %}
+        <div class="tt-subpay" data-tt-show-for="upi">
+          <p class="tt-subpay-title">Pay with UPI to <b>{{ r.upi_id }}</b></p>
+          <div class="tt-chip-options" role="radiogroup" aria-label="UPI app">
+            {% for key, label, link in upi_apps %}
+            <label class="tt-chip-option"><input type="radio" name="upi_option" value="{{ key }}"><img class="tt-pay-logo" src="{% static "img/pay/"|add:key|add:".svg" %}" alt="" width="36" height="24">{{ label }}</label>
+            {% endfor %}
+            <label class="tt-chip-option"><input type="radio" name="upi_option" value="qr"><img class="tt-pay-logo" src="{% static "img/pay/qr.svg" %}" alt="" width="36" height="24">Scan QR code</label>
+          </div>
+          {# Re-rendered after +/− so the amount in links and QR always matches the total. #}
+          <div data-tt-region="upi-pay">
+            {% for key, label, link in upi_apps %}
+            <div class="tt-upi-pay" data-tt-for-upi="{{ key }}">
+              <a class="tt-btn tt-btn--small" href="{{ link }}">Pay ₹{{ total }} in {{ label }}</a>
+              <small>Opens {{ label }} on your phone with the amount filled in. Pay there, then come back and tap Place order — your order is marked paid.</small>
+            </div>
+            {% endfor %}
+            <div class="tt-upi-pay tt-upi-qr" data-tt-for-upi="qr">
+              <img src="/r/{{ r.slug }}/cart/upi-qr.svg?t={{ total }}" alt="UPI QR code to pay ₹{{ total }} to {{ r.upi_id }}" width="180" height="180">
+              <div><b>Scan to pay ₹{{ total }}</b><small>Scan with any UPI app (Google Pay, PhonePe, Paytm, BHIM, your bank) — pays {{ r.upi_id }} directly. Then tap Place order; your order is marked paid.</small></div>
+            </div>
+          </div>
+        </div>
+        {% endif %}
+
+        <div class="tt-subpay" data-tt-show-for="card">
+          <p class="tt-subpay-title">Card details</p>
+          <div class="tt-card-row">
+            <span class="tt-card-label">Card type</span>
+            <div class="tt-chip-options" role="radiogroup" aria-label="Card type">
+              {% for key, label in card_types %}<label class="tt-chip-option"><input type="radio" name="card_type" value="{{ key }}">{{ label }}</label>{% endfor %}
+            </div>
+          </div>
+          <div class="tt-card-row">
+            <span class="tt-card-label">Network</span>
+            <div class="tt-chip-options" role="radiogroup" aria-label="Card network">
+              {% for key, label in card_networks %}<label class="tt-chip-option"><input type="radio" name="card_network" value="{{ key }}"><img class="tt-pay-logo" src="{% static "img/pay/"|add:key|add:".svg" %}" alt="" width="36" height="24">{{ label }}</label>{% endfor %}
+            </div>
+          </div>
+          <p class="tt-subpay-note">Your order is recorded as paid by card; staff bring the card machine to your table to tap, insert or swipe. We never ask for your card number, expiry or CVV on this page.</p>
+        </div>
+      </fieldset>
+      <label class="tt-note-label" for="tt-note">Note for kitchen (optional)</label>
+      <input id="tt-note" type="text" name="note" placeholder="e.g. less spicy" maxlength="300">
+      <button class="tt-place" type="submit" data-tt-needs-payment>Place order · ₹<span data-tt-text="cart-total">{{ total }}</span></button>
+      <p class="tt-pay-hint" data-tt-pay-hint>Choose a payment method to place your order.</p>
+    </form>
+  {% endif %}
+  </div>
+  <a class="tt-back" href="/r/{{ r.slug }}/{{ table_qs }}">← Back to menu</a>
 </div>
 {% endblock %}
