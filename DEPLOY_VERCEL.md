@@ -45,5 +45,5 @@ database and set DATABASE_URL (that change is not in this MVP).
 | `DJANGO_DEBUG` | No | Off on Vercel by default. Never set to `1` in production. |
 | `DJANGO_ALLOWED_HOSTS` | Only for a custom domain | Comma-separated, e.g. `tabletap.in,www.tabletap.in` (default: `.vercel.app`). |
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | Only for a custom domain | e.g. `https://tabletap.in` (default: `https://*.vercel.app`). |
-| `DEMO_OWNER_PASSWORD` | No | Password for the auto-seeded `owner` demo account. If unset, that account cannot log in. |
+| `DEMO_OWNER_PASSWORD` | No | Password for the `owner` demo account. Used when seeding a new database, and on every cold start it also resets an existing `owner` account to this password (so you can recover the demo login). Remove it to stop resetting. If never set, a freshly seeded `owner` account cannot log in. |
 | `AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | For menu photos | Any S3-compatible bucket (AWS S3, Cloudflare R2, Supabase Storage). Add `AWS_S3_ENDPOINT_URL` for non-AWS providers and `AWS_S3_CUSTOM_DOMAIN` for the public URL. Without these, photo uploads on Vercel are rejected with a message. |

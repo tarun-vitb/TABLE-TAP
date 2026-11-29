@@ -61,6 +61,23 @@ def _seed_demo():
         log.info("Demo seed skipped: another instance seeded first.")
 
 
+def _sync_demo_owner_password():
+    """If DEMO_OWNER_PASSWORD is set, make the existing 'owner' demo account
+    use it. Lets you regain access to the demo account on a database that was
+    seeded earlier with an unknown password, by changing one Vercel env var.
+    Only touches the 'owner' account, and only rewrites the password when it
+    differs (so cold starts don't keep re-hashing it)."""
+    pw = os.environ.get("DEMO_OWNER_PASSWORD")
+    if not pw:
+        return
+    from django.contrib.auth.models import User
+    user = User.objects.filter(username="owner").first()
+    if user and not user.check_password(pw):
+        user.set_password(pw)
+        user.save(update_fields=["password"])
+        log.warning("Demo 'owner' password updated from DEMO_OWNER_PASSWORD.")
+
+
 if os.environ.get("VERCEL"):
     from django.core.management import call_command
 
@@ -75,6 +92,10 @@ if os.environ.get("VERCEL"):
             _seed_demo()
         except Exception:
             log.exception("Demo seeding failed")
+        try:
+            _sync_demo_owner_password()
+        except Exception:
+            log.exception("Updating the demo owner password failed")
 
 from qrtap.wsgi import application
 
