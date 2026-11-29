@@ -44,6 +44,8 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "core.middleware.ReplaceRedirectMiddleware",
+    "core.middleware.FreshPagesMiddleware",
 ]
 ROOT_URLCONF = "qrtap.urls"
 TEMPLATES = [{"BACKEND": "django.template.backends.django.DjangoTemplates",
@@ -116,8 +118,13 @@ else:
     MEDIA_STORAGE_READY = not ON_VERCEL
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 LOGIN_URL = "/login/"
-LOGIN_REDIRECT_URL = "/dashboard/"
+LOGIN_REDIRECT_URL = "/"
 LOGOUT_REDIRECT_URL = "/"
+# Shown on the Help page. Replace with your real support line/email
+# (env vars on Vercel) before going live.
+SUPPORT_TOLL_FREE = os.environ.get("SUPPORT_TOLL_FREE", "1800 000 0000")
+SUPPORT_EMAIL = os.environ.get("SUPPORT_EMAIL", "support@tabletap.example")
+SUPPORT_HOURS = os.environ.get("SUPPORT_HOURS", "Every day, 9 AM – 9 PM IST")
 GST_RATE = "0.05"  # string so it converts to Decimal exactly
 LOGGING = {"version": 1, "disable_existing_loggers": False,
            "handlers": {"console": {"class": "logging.StreamHandler"}},

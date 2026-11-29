@@ -1,16 +1,90 @@
-{% extends "core/base.html" %}{% block content %}
-<h2>{{ r.name }} — Kitchen display <small><a href="" class="btn btn-sm btn-outline-secondary">Refresh</a></small></h2>
-<h3>Live orders</h3>
-{% for o in active %}<div class="card"><div class="card-body"><h5>Order #{{ o.id }} · Table {% if o.table %}{{ o.table.number }}{% else %}—{% endif %} · {{ o.created_at|date:"H:i" }} · <span class="badge bg-warning text-dark">{{ o.status }}</span></h5>
-{% for i in o.items.all %}<div>{{ i.quantity }} × {{ i.name }} — ₹{{ i.line_total }}</div>{% endfor %}
-{% if o.note %}<div><em>Note: {{ o.note }}</em></div>{% endif %}
-<form method="post" class="mt-2">{% csrf_token %}<input type="hidden" name="order_id" value="{{ o.id }}">
-{% if o.status == "placed" %}<button class="btn btn-sm btn-primary" name="status" value="accepted">Accept</button>{% endif %}
-{% if o.status == "placed" or o.status == "accepted" %}<button class="btn btn-sm btn-primary" name="status" value="preparing">Preparing</button>{% endif %}
-{% if o.status != "ready" %}<button class="btn btn-sm btn-success" name="status" value="ready">Ready</button>{% endif %}
-<button class="btn btn-sm btn-secondary" name="status" value="served">Served</button>
-<button class="btn btn-sm btn-danger" name="status" value="cancelled" onclick="return confirm('Cancel order #{{ o.id }}?')">Cancel</button></form></div></div>
-{% empty %}<p>No live orders.</p>{% endfor %}
-<h3 class="mt-4">Recently served / billed</h3>
-{% for o in done %}<div>Order #{{ o.id }} · {{ o.status }} · ₹{{ o.total }}</div>{% endfor %}
+{% extends "core/base.html" %}{% block title %}Kitchen display — {{ r.name }}{% endblock %}{% block content %}
+<div class="rd kds">
+  <a class="rd-back" href="/dashboard/{{ r.slug }}/">← {{ r.name }} dashboard</a>
+  <header class="kds-head">
+    <div>
+      <p class="rd-eyebrow"><span class="kds-live" aria-hidden="true"></span>Live · updates every 20 seconds</p>
+      <h1>Kitchen display</h1>
+    </div>
+    <button type="button" class="tt-btn tt-btn--small tt-btn--outline kds-refresh" data-kds-refresh>
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+      Refresh
+    </button>
+  </header>
+
+  {# Swapped in place by the refresh button, the 20s timer and every status click. #}
+  <div data-tt-region="kds-board">
+    <h2 class="kds-title">Live orders <span class="kds-count">{{ active|length }}</span></h2>
+    {% if active %}
+    <div class="kds-grid">
+      {% for o in active %}
+      <article class="kds-card kds-card--{{ o.status }}">
+        <header class="kds-card-head">
+          <div>
+            <span class="kds-id">#{{ o.id }}</span>
+            <span class="kds-table">{% if o.table %}Table {{ o.table.number }}{% else %}No table{% endif %}</span>
+          </div>
+          <span class="rd-badge rd-badge--{{ o.status }}">{{ o.get_status_display }}</span>
+        </header>
+        <p class="kds-meta">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          {{ o.created_at|time:"H:i" }} · {{ o.created_at|timesince }} ago
+          {% if o.is_paid %}<span class="rd-badge rd-badge--paid">Paid · {{ o.payment_detail|default:o.get_payment_mode_display }}</span>{% elif o.payment_mode %}<span class="rd-badge rd-badge--unpaid">{{ o.get_payment_mode_display }} due</span>{% endif %}
+        </p>
+        <ul class="kds-items">
+          {% for i in o.items.all %}<li><span class="kds-qty">{{ i.quantity }}×</span><span>{{ i.name }}</span></li>{% endfor %}
+        </ul>
+        {% if o.note %}<p class="kds-note"><b>Note:</b> {{ o.note }}</p>{% endif %}
+        <form method="post" class="kds-actions" data-tt-inline>{% csrf_token %}<input type="hidden" name="order_id" value="{{ o.id }}">
+          {% if o.status == "placed" %}
+          <button class="kds-btn kds-btn--primary" name="status" value="accepted"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Accept</button>
+          {% endif %}
+          {% if o.status == "placed" or o.status == "accepted" %}
+          <button class="kds-btn{% if o.status == 'accepted' %} kds-btn--primary{% endif %}" name="status" value="preparing"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2c1 3 4 4.5 4 8.5a4 4 0 0 1-8 0c0-1.6.6-2.8 1.5-3.8C9.8 8.5 11 9 11 9s-.5-3 1-7z"/><path d="M6 14a6 6 0 0 0 12 0"/></svg>Preparing</button>
+          {% endif %}
+          {% if o.status != "ready" %}
+          <button class="kds-btn{% if o.status == 'preparing' %} kds-btn--primary{% endif %}" name="status" value="ready"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>Ready</button>
+          {% endif %}
+          <button class="kds-btn{% if o.status == 'ready' %} kds-btn--primary{% endif %}" name="status" value="served"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17h18M5 17a7 7 0 0 1 14 0M12 6v4"/></svg>Served</button>
+          <button class="kds-btn kds-btn--danger" name="status" value="cancelled" onclick="return confirm('Cancel order #{{ o.id }}?{% if o.is_paid %} It is already paid — refund the customer.{% endif %}')" aria-label="Cancel order #{{ o.id }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>Cancel</button>
+        </form>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="rd-empty kds-empty">
+      <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 11h18M5 11V6M9 11V6M13 11V6M17 11V6M4 11l1 8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2l1-8"/></svg>
+      <p>No live orders. New orders appear here automatically.</p>
+    </div>
+    {% endif %}
+
+    <h2 class="kds-title">Recently served / billed</h2>
+    {% if done %}
+    <div class="rd-table" role="table" aria-label="Recently served or billed orders">
+      {% for o in done %}
+      <div class="rd-row kds-done" role="row">
+        <span class="rd-id" role="cell">#{{ o.id }} <small>{{ o.created_at|time:"H:i" }}</small></span>
+        <span role="cell">{% if o.table %}Table {{ o.table.number }}{% else %}—{% endif %}</span>
+        <span role="cell"><span class="rd-badge rd-badge--{{ o.status }}">{{ o.get_status_display }}</span></span>
+        <span role="cell" class="rd-num">₹{{ o.total }}</span>
+        <span role="cell" class="rd-open"><a class="tt-btn tt-btn--small tt-btn--outline" href="/dashboard/{{ r.slug }}/orders/{{ o.id }}/">Open bill →</a></span>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}<div class="rd-empty">Nothing served yet today.</div>{% endif %}
+  </div>
+</div>
+<script>
+(function () {
+  // Refresh the board in place (button + every 20s), never while a click is in flight.
+  function refresh() {
+    if (document.hidden || !window.ttSwapRegions) return;
+    fetch(location.href, { credentials: "same-origin" }).then(function (r) { return r.text(); })
+      .then(function (html) { window.ttSwapRegions(new DOMParser().parseFromString(html, "text/html")); });
+  }
+  var btn = document.querySelector("[data-kds-refresh]");
+  if (btn) btn.addEventListener("click", refresh);
+  setInterval(refresh, 20000);
+})();
+</script>
 {% endblock %}

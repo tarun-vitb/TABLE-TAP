@@ -12,7 +12,10 @@ class RestaurantForm(forms.ModelForm):
 class CategoryForm(forms.ModelForm):
     class Meta: model = Category; fields = ["name","sort_order"]
 class MenuItemForm(forms.ModelForm):
-    class Meta: model = MenuItem; fields = ["category","name","description","price","image","is_veg","is_available"]
+    class Meta:
+        model = MenuItem
+        fields = ["category", "name", "description", "price", "stock", "image", "is_veg"]
+        labels = {"stock": "Availability count", "is_veg": "Veg"}
     def __init__(self, *args, restaurant=None, **kwargs):
         super().__init__(*args, **kwargs)
         if restaurant: self.fields["category"].queryset = restaurant.categories.all()

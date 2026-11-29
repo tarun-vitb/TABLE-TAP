@@ -9,12 +9,14 @@ from django.contrib.auth import login as auth_login
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
 from django.db import transaction
-from django.http import Http404, HttpResponse
+from django.db.models import F
+from django.http import Http404, HttpResponse, HttpResponseNotAllowed
 from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
 
 from .forms import OwnerSignupForm, RestaurantForm, CategoryForm, MenuItemForm, TableForm
-from .models import Restaurant, Table, MenuItem, Order, OrderItem, gst_for
+from .models import (Restaurant, Table, MenuItem, Order, OrderItem, gst_for, PLAN_DETAILS, TRIAL_DAYS,
+                     Subscription, SupportMessage)
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +36,9 @@ def _int(value):
 
 
 def home(request):
+    # Logged-in owners land on their owner home; visitors see the landing page.
+    if request.user.is_authenticated:
+        return dashboard(request)
     demo = Restaurant.objects.order_by("id").first()
     preview_items = demo.items.filter(is_available=True)[:3] if demo else []
     return render(request, "core/home.html", {"demo": demo, "preview_items": preview_items})
@@ -41,14 +46,15 @@ def home(request):
 
 def signup(request):
     if request.user.is_authenticated:
-        return redirect("dashboard")
+        return redirect("home")
     if request.method == "POST":
         form = OwnerSignupForm(request.POST)
         if form.is_valid():
             user = form.save()
             auth_login(request, user)
-            messages.success(request, "Welcome to TableTap. Create your first restaurant to get its QR menu.")
-            return redirect("dashboard")
+            Subscription.for_user(user)  # starts the free trial
+            messages.success(request, f"Welcome to TableTap. Your {TRIAL_DAYS}-day free trial has started — create your first restaurant to get its QR menu.")
+            return redirect("home")
     else:
         form = OwnerSignupForm()
     return render(request, "core/signup.html", {"form": form})
@@ -83,10 +89,20 @@ def _cart_lines(restaurant, cart):
     items = MenuItem.objects.filter(id__in=ids, restaurant=restaurant, is_available=True) if ids else []
     lines, subtotal = [], Decimal("0")
     for item in items:
-        qty = cart[str(item.id)]
+        qty = min(cart[str(item.id)], item.stock)  # never more than portions left
         lines.append((item, qty, item.price * qty))
         subtotal += item.price * qty
     return lines, subtotal
+
+
+def _prune_cart(request, restaurant, cart, lines):
+    """Drop cart entries whose item is gone/unavailable, so the cart a customer
+    sees is exactly what gets ordered. Returns True if anything was dropped."""
+    cleaned = {str(i.id): q for i, q, _ in lines}
+    if cleaned == cart:
+        return False
+    _save_cart(request, restaurant, cleaned)
+    return True
 
 
 def _apply_cart_action(request, restaurant, cart):
@@ -97,18 +113,65 @@ def _apply_cart_action(request, restaurant, cart):
         return None
     key = str(item_id)
     if action == "add":
-        if not MenuItem.objects.filter(id=item_id, restaurant=restaurant, is_available=True).exists():
+        item = MenuItem.objects.filter(id=item_id, restaurant=restaurant, is_available=True).first()
+        if not item:
             messages.error(request, "Sorry, that item is not available right now.")
             return None
         if key not in cart and len(cart) >= MAX_CART_LINES:
             return None
-        cart[key] = min(cart.get(key, 0) + 1, MAX_QTY_PER_ITEM)
+        if cart.get(key, 0) >= item.stock:
+            messages.info(request, f"Only {item.stock} {item.name} left.")
+            return key
+        cart[key] = min(cart.get(key, 0) + 1, MAX_QTY_PER_ITEM, item.stock)
     else:
         cart[key] = cart.get(key, 0) - 1
         if cart[key] <= 0:
             cart.pop(key, None)
     _save_cart(request, restaurant, cart)
     return key
+
+
+class _SoldOut(Exception):
+    pass
+
+
+def _upi_uri(r, amount, note, base="upi://pay"):
+    """Standard UPI payment link (NPCI 'upi://pay' format) paying the
+    restaurant's own UPI ID. Works as a phone deep link and as QR content."""
+    return base + "?" + urlencode({"pa": r.upi_id, "pn": r.name[:50], "am": f"{amount:.2f}", "cu": "INR", "tn": note[:50]})
+
+
+def _upi_apps(r, amount, note):
+    return [(k, label, _upi_uri(r, amount, note, base)) for k, label, base in Order.UPI_APPS]
+
+
+def _qr_svg(data):
+    import qrcode
+    import qrcode.image.svg
+    img = qrcode.make(data, image_factory=qrcode.image.svg.SvgPathImage, box_size=10, border=2)
+    resp = HttpResponse(img.to_string(), content_type="image/svg+xml")
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+def _payment_choice(request, r):
+    """Validate the checkout payment choice. Returns (mode, detail, error)."""
+    mode = request.POST.get("payment_mode")
+    if mode not in Order.PAYMENT_MODES:
+        return None, "", "Choose how you'll pay — UPI, card or cash — before placing your order."
+    if mode == "upi":
+        if not r.upi_id:
+            return None, "", "This restaurant doesn't accept UPI yet. Please choose card or cash."
+        opt = request.POST.get("upi_option")
+        if opt not in Order.UPI_OPTIONS:
+            return None, "", "Choose a UPI app or the QR code to pay with UPI."
+        return mode, f"UPI · {Order.UPI_OPTIONS[opt]}", None
+    if mode == "card":
+        ctype, network = request.POST.get("card_type"), request.POST.get("card_network")
+        if ctype not in Order.CARD_TYPES or network not in Order.CARD_NETWORKS:
+            return None, "", "Choose credit or debit card and the card network (Visa, Mastercard, RuPay…)."
+        return mode, f"Card · {Order.CARD_TYPES[ctype]} · {Order.CARD_NETWORKS[network]}", None
+    return mode, "Cash", None
 
 
 def _table(restaurant, code):
@@ -141,17 +204,9 @@ def public_menu(request, slug):
         return redirect(f"/r/{r.slug}/{qs}" + (f"#item-{key}" if key else ""))
     cart = _cart(request, r)
     lines, subtotal = _cart_lines(r, cart)
+    _prune_cart(request, r, cart, lines)
     cart_qty = {item.id: qty for item, qty, _ in lines}
-    categories_data = []
-    for c in r.categories.prefetch_related("items").all():
-        items = []
-        for item in c.items.all():
-            if not item.is_available: continue
-            if veg_only and not item.is_veg: continue
-            if q and q.lower() not in item.name.lower() and q.lower() not in (item.description or "").lower(): continue
-            item.cart_qty = cart_qty.get(item.id, 0)
-            items.append(item)
-        if items: categories_data.append((c, items))
+    categories_data = _menu_sections(r, cart_qty, q, veg_only)
     added_name = None
     added_id = _int(request.GET.get("added"))
     if added_id:
@@ -162,7 +217,42 @@ def public_menu(request, slug):
         "cart_count": sum(cart_qty.values()), "cart_total": subtotal + gst_for(subtotal),
         "q": q, "veg_only": veg_only, "added_name": added_name, "table_code": code,
         "menu_qs": _qs(table=code, q=q, veg="1" if veg_only else ""),
-        "table_qs": _qs(table=code),
+        "table_qs": _qs(table=code), "menu_base": f"/r/{r.slug}/",
+    })
+
+
+def _menu_sections(r, cart_qty, q, veg_only):
+    """[(category, [items])] exactly as customers see them (available only)."""
+    sections = []
+    for c in r.categories.prefetch_related("items").all():
+        items = []
+        for item in c.items.all():
+            if not item.is_available: continue
+            if veg_only and not item.is_veg: continue
+            if q and q.lower() not in item.name.lower() and q.lower() not in (item.description or "").lower(): continue
+            item.cart_qty = cart_qty.get(item.id, 0)
+            items.append(item)
+        if items: sections.append((c, items))
+    return sections
+
+
+@login_required
+def menu_preview(request, slug):
+    """Owner's read-only view of the customer menu: same items, photos and
+    filters, but no Add buttons, no cart and no way to place an order."""
+    r = _owned(request, slug)
+    if request.method != "GET":
+        return HttpResponseNotAllowed(["GET"])
+    code = request.GET.get("table") or ""
+    table = _table(r, code)
+    if not table:
+        code = ""
+    q = (request.GET.get("q") or "").strip()[:100]
+    veg_only = request.GET.get("veg") == "1"
+    return render(request, "core/public_menu.html", {
+        "r": r, "table": table, "categories": _menu_sections(r, {}, q, veg_only), "preview": True,
+        "cart_count": 0, "q": q, "veg_only": veg_only, "table_code": code,
+        "table_qs": _qs(table=code), "menu_base": f"/dashboard/{r.slug}/preview/",
     })
 
 
@@ -204,43 +294,94 @@ def cart_view(request, slug):
             return redirect(back)
         # Place order. Re-read lines now so unavailable items are dropped.
         lines, _ = _cart_lines(r, cart)
-        if len(lines) < len(cart):
-            # Something went unavailable since it was added: show the customer
-            # the updated cart instead of silently ordering less.
-            _save_cart(request, r, {str(i.id): q for i, q, _ in lines})
-            messages.error(request, "Some items are no longer available and were removed. Please review your order.")
+        if _prune_cart(request, r, cart, lines):
+            # Something sold out / ran low since it was added: show the
+            # customer the updated cart instead of silently ordering less.
+            messages.error(request, "Some items ran out or have fewer portions left. Your order was updated — please review it.")
             return redirect(back)
         if not lines:
+            return redirect(back)
+        payment, payment_detail, error = _payment_choice(request, r)
+        if error:
+            messages.error(request, error)
             return redirect(back)
         if _order_rate_limited(request):
             messages.error(request, "Please wait a few seconds before placing another order.")
             return redirect(back)
-        with transaction.atomic():
-            order = Order.objects.create(restaurant=r, table=table, note=request.POST.get("note", "")[:300])
-            OrderItem.objects.bulk_create([
-                OrderItem(order=order, menu_item=item, name=item.name, quantity=qty, unit_price=item.price)
-                for item, qty, _ in lines
-            ])
+        try:
+            with transaction.atomic():
+                # Take the portions out of stock atomically; a conditional
+                # UPDATE means two customers can't both get the last portion.
+                for item, qty, _ in lines:
+                    if not MenuItem.objects.filter(id=item.id, stock__gte=qty).update(stock=F("stock") - qty):
+                        raise _SoldOut()
+                MenuItem.objects.filter(id__in=[i.id for i, _, _ in lines], stock=0).update(is_available=False)
+                order = Order.objects.create(restaurant=r, table=table, payment_mode=payment, payment_detail=payment_detail,
+                                             is_paid=payment in Order.PREPAID_MODES,
+                                             note=request.POST.get("note", "")[:300])
+                OrderItem.objects.bulk_create([
+                    OrderItem(order=order, menu_item=item, name=item.name, quantity=qty, unit_price=item.price)
+                    for item, qty, _ in lines
+                ])
+        except _SoldOut:
+            _prune_cart(request, r, cart, _cart_lines(r, cart)[0])
+            messages.error(request, "Some items just ran out. Your order was updated — please review it.")
+            return redirect(back)
         _save_cart(request, r, {})
         request.session["last_order_at"] = timezone.now().timestamp()
         mine = [i for i in request.session.get("my_orders", []) if isinstance(i, int)][-49:]
         request.session["my_orders"] = mine + [order.id]
         return redirect(f"/r/{r.slug}/track/{order.id}/")
     lines, subtotal = _cart_lines(r, cart)
+    if _prune_cart(request, r, cart, lines):
+        messages.info(request, "Some items in your order are no longer available and were removed.")
     gst = gst_for(subtotal)
-    return render(request, "core/cart.html", {"r": r, "table": table, "table_qs": _qs(table=code), "items": lines,
-                                              "subtotal": subtotal, "gst": gst, "total": subtotal + gst})
+    total = subtotal + gst
+    return render(request, "core/cart.html", {
+        "r": r, "table": table, "table_qs": _qs(table=code), "items": lines,
+        "subtotal": subtotal, "gst": gst, "total": total,
+        "upi_apps": _upi_apps(r, total, f"{r.name} order") if r.upi_id and lines else [],
+        "card_types": Order.CARD_TYPES.items(), "card_networks": Order.CARD_NETWORKS.items(),
+    })
 
 
-def track_order(request, slug, order_id):
+def cart_upi_qr(request, slug):
+    """QR for the current cart total. The amount comes from the server-side
+    cart, never from the URL, so it can't be tampered with."""
+    r = get_object_or_404(Restaurant, slug=slug)
+    if not r.upi_id:
+        raise Http404
+    lines, subtotal = _cart_lines(r, _cart(request, r))
+    if not lines:
+        raise Http404
+    return _qr_svg(_upi_uri(r, subtotal + gst_for(subtotal), f"{r.name} order"))
+
+
+def _visible_order(request, slug, order_id):
     r = get_object_or_404(Restaurant, slug=slug)
     # Order ids are sequential, so only the customer who placed the order
     # (same browser session) or the restaurant's owner may view it.
     is_owner = request.user.is_authenticated and r.owner_id == request.user.id
     if not is_owner and order_id not in request.session.get("my_orders", []):
         raise Http404("Order not found")
-    order = get_object_or_404(Order.objects.select_related("table").prefetch_related("items"), id=order_id, restaurant=r)
-    return render(request, "core/track.html", {"r": r, "order": order})
+    return r, get_object_or_404(Order.objects.select_related("table").prefetch_related("items"), id=order_id, restaurant=r)
+
+
+def track_order(request, slug, order_id):
+    r, order = _visible_order(request, slug, order_id)
+    pay_link = None
+    if order.payment_mode == "upi" and r.upi_id and not order.is_paid and order.status != "cancelled":
+        apps = {k: (label, uri) for k, label, uri in _upi_apps(r, order.total, f"TableTap order #{order.id}")}
+        chosen = next((k for k, label in Order.UPI_OPTIONS.items() if order.payment_detail.endswith(label)), "other")
+        pay_link = apps.get(chosen, apps["other"])
+    return render(request, "core/track.html", {"r": r, "order": order, "pay_link": pay_link})
+
+
+def track_upi_qr(request, slug, order_id):
+    r, order = _visible_order(request, slug, order_id)
+    if not r.upi_id or order.is_paid or order.status == "cancelled":
+        raise Http404
+    return _qr_svg(_upi_uri(r, order.total, f"TableTap order #{order.id}"))
 
 
 # ------------------------------------------------------------------- owner
@@ -275,8 +416,10 @@ def restaurant_dashboard(request, slug):
     r = _owned(request, slug)
     today = timezone.localdate()  # restaurant's local date, not UTC
     orders = list(_orders(r.orders.filter(created_at__date=today)).order_by("-created_at"))
-    sales = sum((o.total for o in orders if o.is_paid), Decimal("0"))
-    return render(request, "core/restaurant_dashboard.html", {"r": r, "orders": orders, "sales": sales, "count": len(orders)})
+    sales = sum((o.total for o in orders if o.is_paid and o.status != "cancelled"), Decimal("0"))
+    open_count = sum(1 for o in orders if o.status not in Order.FINAL)
+    return render(request, "core/restaurant_dashboard.html", {"r": r, "orders": orders, "sales": sales, "count": len(orders),
+                                                              "open_count": open_count, "today": today})
 
 
 @login_required
@@ -291,9 +434,16 @@ def menu_manage(request, slug):
             if cat_form.is_valid():
                 obj = cat_form.save(commit=False); obj.restaurant = r; obj.save(); return redirect("menu_manage", slug=slug)
             messages.error(request, "Category could not be added. Check the name and sort order.")
-        elif "toggle" in request.POST:
-            item = get_object_or_404(MenuItem, id=_int(request.POST.get("toggle")) or 0, restaurant=r)
-            item.is_available = not item.is_available; item.save(); return redirect("menu_manage", slug=slug)
+        elif "stock_item" in request.POST:
+            # Availability count: + adds a portion, − removes one, None sets 0
+            # (0 hides the item from the customer menu).
+            item = get_object_or_404(MenuItem, id=_int(request.POST.get("stock_item")) or 0, restaurant=r)
+            change = request.POST.get("stock_action")
+            if change == "inc": item.stock += 1
+            elif change == "dec": item.stock = max(item.stock - 1, 0)
+            elif change == "none": item.stock = 0
+            item.save(update_fields=["stock"])
+            return redirect("menu_manage", slug=slug)
         elif "add_item" in request.POST:
             item_form = MenuItemForm(request.POST, request.FILES, restaurant=r)
             if item_form.is_valid():
@@ -332,7 +482,7 @@ def kds(request, slug):
         order = get_object_or_404(Order, id=_int(request.POST.get("order_id")) or 0, restaurant=r)
         new = request.POST.get("status")
         if order.can_move_to(new):
-            order.status = new; order.save(update_fields=["status"])
+            order.set_status(new)
         else:
             messages.error(request, f"Order #{order.id} cannot go from {order.get_status_display()} to {new}.")
         return redirect("kds", slug=slug)
@@ -358,7 +508,9 @@ def order_detail(request, slug, order_id):
         elif "status" in request.POST:
             new = request.POST.get("status")
             if order.can_move_to(new):
-                order.status = new; order.save(update_fields=["status"])
+                order.set_status(new)
+                if new == "cancelled" and order.is_paid:
+                    messages.info(request, f"Order #{order.id} cancelled. It was prepaid by {order.payment_detail} — refund ₹{order.total} to the customer.")
             else:
                 messages.error(request, f"Order #{order.id} cannot go from {order.get_status_display()} to {new}.")
         return redirect("order_detail", slug=slug, order_id=order.id)
@@ -378,3 +530,47 @@ def table_qr(request, slug, table_id):
     except Exception:
         log.exception("QR generation failed")
         return HttpResponse(f"QR URL: {url}", content_type="text/plain")
+
+
+# ------------------------------------------------------- product & account
+
+INFO_PAGES = {
+    "how-it-works": ("How it works", "core/partials/how.html"),
+    "features": ("Features", "core/partials/features.html"),
+    "pricing": ("Pricing", "core/partials/pricing.html"),
+}
+
+
+def info_page(request, page):
+    title, partial = INFO_PAGES[page]
+    return render(request, "core/info_page.html", {"title": title, "partial": partial, "page": page})
+
+
+@login_required
+def profile(request):
+    sub = Subscription.for_user(request.user)
+    restaurants = request.user.restaurants.all()
+    return render(request, "core/profile.html", {
+        "sub": sub, "plan": PLAN_DETAILS[sub.plan], "status": sub.effective_status,
+        "invoices": sub.invoices.all(), "restaurants": restaurants, "trial_days": TRIAL_DAYS,
+    })
+
+
+def help_page(request):
+    thread = []
+    if request.user.is_authenticated:
+        if request.method == "POST":
+            body = (request.POST.get("body") or "").strip()[:2000]
+            if body:
+                SupportMessage.objects.create(user=request.user, body=body)
+                messages.success(request, "Message sent. Our support team usually replies within a few hours.")
+            else:
+                messages.error(request, "Type a message first.")
+            return redirect("help")
+        thread = request.user.support_messages.all()
+    elif request.method == "POST":
+        return redirect(f"{settings.LOGIN_URL}?next=/help/")
+    return render(request, "core/help.html", {
+        "thread": thread, "toll_free": settings.SUPPORT_TOLL_FREE,
+        "support_email": settings.SUPPORT_EMAIL, "support_hours": settings.SUPPORT_HOURS,
+    })

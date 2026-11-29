@@ -10,10 +10,6 @@
 <p>{{ r.city }} · Plan {{ r.plan }} · {{ r.items.count }} menu items · {{ r.tables.count }} tables · {{ r.orders.count }} orders</p>
 <div class="ow-actions">
 <a class="tt-btn tt-btn--small" href="/dashboard/{{ r.slug }}/">Dashboard</a>
-<a class="tt-btn tt-btn--small tt-btn--outline" href="/dashboard/{{ r.slug }}/menu/">Menu &amp; photos</a>
-<a class="tt-btn tt-btn--small tt-btn--outline" href="/dashboard/{{ r.slug }}/tables/">Tables &amp; QR</a>
-<a class="tt-btn tt-btn--small tt-btn--outline" href="/dashboard/{{ r.slug }}/kds/">Kitchen display</a>
-<a class="tt-btn tt-btn--small tt-btn--outline" href="/r/{{ r.slug }}/">Customer menu</a>
 </div>
 </article>{% endfor %}
 </div>

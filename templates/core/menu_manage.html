@@ -1,11 +1,64 @@
-{% extends "core/base.html" %}{% block content %}
-<h2>{{ r.name }} — Menu</h2>
-<p style="color:var(--muted)">Add a photo with an item and customers see it on the menu, next to the dish name. Photos are optional — items without one show a clean placeholder tile.</p>
-<div class="row"><div class="col-md-6"><h4>Add category</h4><form method="post">{% csrf_token %}<input type="hidden" name="add_category" value="1">{{ cat_form.as_p }}<button class="btn btn-primary" name="add_category" value="1">Add category</button></form></div>
-<div class="col-md-6"><h4>Add item</h4><form method="post" enctype="multipart/form-data">{% csrf_token %}<input type="hidden" name="add_item" value="1">{{ item_form.as_p }}<button class="btn btn-primary" name="add_item" value="1">Add item</button></form></div></div>
-<hr>
-{% for c in categories %}<h4>{{ c.name }}</h4>
-{% for item in c.items.all %}<div class="card"><div class="card-body d-flex justify-content-between align-items-center gap-3"><span class="d-flex align-items-center gap-3">{% if item.image %}<img class="ow-thumb" src="{{ item.image.url }}" alt="{{ item.name }}">{% endif %}{{ item.name }} — ₹{{ item.price }} · {% if item.is_veg %}Veg{% else %}Non-veg{% endif %} · {% if item.is_available %}Available{% else %}Unavailable{% endif %}{% if not item.image %} · No photo{% endif %}</span>
-<form method="post">{% csrf_token %}<button class="btn btn-sm btn-outline-secondary" name="toggle" value="{{ item.id }}">Toggle availability</button></form></div></div>
-{% endfor %}{% endfor %}
+{% extends "core/base.html" %}{% block title %}{{ r.name }} — Menu{% endblock %}{% block content %}
+<div class="rd mm">
+  <a class="rd-back" href="/dashboard/{{ r.slug }}/">← {{ r.name }} dashboard</a>
+  <header class="rd-head">
+    <div>
+      <p class="rd-eyebrow">Menu</p>
+      <h1>{{ r.name }} — Menu</h1>
+      <p class="rd-sub">Set how many portions of each dish are left. Customers can order an item only while its count is above 0.</p>
+    </div>
+    <a class="tt-btn tt-btn--small" href="#mm-add">+ Add item or category</a>
+  </header>
+
+  {% for c in categories %}
+  <section class="mm-cat">
+    <h2>{{ c.name }}</h2>
+    {% for item in c.items.all %}
+    {# Region is swapped in place by customer.js after +/−/None, so the page doesn't reload. #}
+    <div class="mm-row{% if not item.is_available %} is-off{% endif %}" data-tt-region="mi-{{ item.id }}">
+      <span class="mm-thumb">{% if item.image %}<img src="{{ item.image.url }}" alt="">{% else %}{{ item.name|first }}{% endif %}</span>
+      <div class="mm-info">
+        <div class="mm-name">{{ item.name }}</div>
+        <div class="mm-meta">
+          <span>₹{{ item.price }}</span>
+          <span class="tt-vegline"><span class="tt-vegdot{% if not item.is_veg %} tt-vegdot--nonveg{% endif %}" aria-hidden="true"></span>{% if item.is_veg %}Veg{% else %}Non-veg{% endif %}</span>
+          {% if item.is_available %}<span class="rd-badge rd-badge--ready">On menu</span>{% else %}<span class="rd-badge rd-badge--cancelled">Hidden · none left</span>{% endif %}
+          {% if not item.image %}<span class="mm-muted">No photo</span>{% endif %}
+        </div>
+      </div>
+      <form method="post" class="mm-stock" data-tt-inline>{% csrf_token %}
+        <input type="hidden" name="stock_item" value="{{ item.id }}">
+        <span class="mm-stock-label">Available</span>
+        <span class="tt-stepper mm-stepper">
+          <button type="submit" name="stock_action" value="dec" aria-label="One less {{ item.name }}"{% if not item.stock %} disabled{% endif %}>−</button>
+          <strong aria-label="{{ item.stock }} available">{{ item.stock }}</strong>
+          <button type="submit" name="stock_action" value="inc" aria-label="One more {{ item.name }}">+</button>
+        </span>
+        <button type="submit" class="mm-none" name="stock_action" value="none"{% if not item.stock %} disabled{% endif %}>None</button>
+      </form>
+    </div>
+    {% empty %}
+    <div class="rd-empty">No items in {{ c.name }} yet.</div>
+    {% endfor %}
+  </section>
+  {% empty %}
+  <div class="rd-empty">No menu yet. Add a category first, then add items to it below.</div>
+  {% endfor %}
+
+  <section class="mm-add" id="mm-add">
+    <h2>Add &amp; customize menu</h2>
+    <div class="mm-forms">
+      <div class="mm-card">
+        <h3>Add item</h3>
+        <p class="mm-muted">Photos are optional — items without one show a placeholder tile with the dish initial.</p>
+        <form method="post" enctype="multipart/form-data">{% csrf_token %}<input type="hidden" name="add_item" value="1">{{ item_form.as_p }}<button class="tt-btn tt-btn--small" name="add_item" value="1">Add item</button></form>
+      </div>
+      <div class="mm-card">
+        <h3>Add category</h3>
+        <p class="mm-muted">Categories group items on the customer menu. Lower sort order shows first.</p>
+        <form method="post">{% csrf_token %}<input type="hidden" name="add_category" value="1">{{ cat_form.as_p }}<button class="tt-btn tt-btn--small" name="add_category" value="1">Add category</button></form>
+      </div>
+    </div>
+  </section>
+</div>
 {% endblock %}
